@@ -39,7 +39,7 @@
 <section class="panel"><h2>Volume ao longo do dia</h2><canvas id="chart" width="700" height="260"></canvas><p class="note" id="chartSummary">O gráfico será preenchido após as primeiras capturas.</p>
 <div style="height:1px;background:var(--line);margin:18px 0"></div><h2>Volume realmente recebido</h2><p class="note">No dia seguinte, informe quantos pacotes chegaram ao XPT. Esse histórico permitirá avaliar a precisão das previsões futuras.</p>
 <label>Pacotes recebidos<input id="actual" type="number" min="0" placeholder="Volume real recebido"></label><label>Data de referência<input id="actualDate" type="date"></label><div class="actions"><button id="actualBtn">Salvar volume recebido</button></div><p class="note" id="actualSummary">Ainda não há volume real registrado.</p></section></div>
-<section class="panel" style="margin-top:13px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Histórico de capturas</h2><div class="actions" style="margin:0"><button class="secondary" id="exportBtn">Exportar CSV</button><button class="danger" id="resetBtn">Apagar histórico local</button></div></div>
+<section class="panel" style="margin-top:13px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Histórico de capturas</h2><div class="actions" style="margin:0"><button class="secondary" id="exportBtn">Exportar CSV</button><button class="danger" id="clearHistoryBtn">Apagar histórico local</button></div></div>
 <div class="tablewrap"><table><thead><tr><th>Data e hora</th><th>Origem SOC</th><th>Pacotes</th><th>TOs</th><th>Sacas</th><th>Paletes</th><th>Fonte</th></tr></thead><tbody id="history"><tr><td colspan="7" class="empty">Nenhuma captura registrada.</td></tr></tbody></table></div></section>
 <p class="footer">Protótipo inicial · Armazenamento local neste navegador. Banco compartilhado e modelo preditivo serão etapas posteriores.</p>
 </main>
@@ -64,11 +64,12 @@ $('clearJson').onclick=()=>{$('jsonInput').value='';message('Campo JSON limpo.')
 $('manualBtn').onclick=()=>{try{const ids=['packages','tos','saca','pallet'];const names=['Pacotes','Total de TOs','Sacas','Paletes / Scuttle'];for(let i=0;i<ids.length;i++){if($(ids[i]).value.trim()===''){message('Preencha o campo '+names[i]+'. Os números em cinza são apenas exemplos.');$(ids[i]).focus();return}}add({origin:'SoC_CE_Itaitinga → XPT_CE_Crateús',packages:$('packages').value,tos:$('tos').value,saca:$('saca').value,pallet:$('pallet').value},'Manual');message('Captura manual salva com horário automático.')}catch(e){message(e.message)}};
 $('actualBtn').onclick=()=>{let n=Number($('actual').value);if($('actual').value===''||!Number.isFinite(n)||n<0){alert('Informe o volume real recebido.');return}actuals.unshift({packages:n,date:$('actualDate').value||new Date().toISOString().slice(0,10)});localStorage.setItem(REALKEY,JSON.stringify(actuals));render();$('actual').value='';if(currentSession)syncOneActual(actuals[0]);};
 $('exportBtn').onclick=()=>{let rows=[['data_hora','origem','pacotes','tos','sacas','paletes','fonte'],...records.map(r=>[r.at,r.origin,r.packages,r.tos,r.saca,r.pallet,r.source])],csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='historico_volume_soc_crateus.csv';a.click();URL.revokeObjectURL(a.href)};
-$('resetBtn').onclick=()=>{if(confirm('Apagar todas as capturas locais deste navegador?')){records=[];save();message('Histórico local apagado.')}};
+$('clearHistoryBtn').onclick=()=>{if(confirm('Apagar todas as capturas locais deste navegador?')){records=[];save();message('Histórico local apagado.')}};
 
 let currentSession=null;
 
 const MIGRATED_KEY='previsao_xpt_crateus_cloud_migrated_v1';
+let cloudSyncPromise=null;
 function snapshotRow(r){return{captured_at:r.at,source_updated_at:null,source_file:null,origin_soc:r.origin,destination_xpt:'XPT_CE_Crateús',station_id:'7734',packages:Number(r.packages),total_tos:Number(r.tos||0),sacks:Number(r.saca||0),pallets:Number(r.pallet||0)}}
 async function syncOneSnapshot(r){
  if(!currentSession||r.cloud_id)return;
@@ -84,6 +85,8 @@ async function syncOneActual(a){
 }
 async function syncCloud(){
  if(!currentSession)return;
+ if(cloudSyncPromise)return cloudSyncPromise;
+ cloudSyncPromise=(async()=>{
  setCloudStatus('Conectado. Sincronizando histórico com a nuvem…');
  try{
   const [{data:remoteSnapshots,error:e1},{data:remoteActuals,error:e2}]=await Promise.all([
