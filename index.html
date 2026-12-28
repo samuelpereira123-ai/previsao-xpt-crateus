@@ -109,6 +109,8 @@ async function syncCloud(){
   save();localStorage.setItem(REALKEY,JSON.stringify(actuals));
   setCloudStatus('Conectado como '+currentSession.user.email+'. Histórico sincronizado com a nuvem.');
  }catch(e){setCloudStatus('Login ativo, mas houve erro na sincronização: '+e.message);}
+ })();
+ try{await cloudSyncPromise}finally{cloudSyncPromise=null}
 }
 
 async function refreshAuth(){
