@@ -9,6 +9,16 @@
 </style></head>
 <body><main>
 <header class="top"><div><div class="eyebrow">MONITORAMENTO LOGÍSTICO</div><h1>PREVISÃO XPT CRATEÚS</h1><p class="sub">Acompanhamento do Volume SOC e previsão de chegada</p></div><div class="pill">XPT_CE_Crateús · Station 7734</div></header>
+
+<section class="panel" id="authPanel" style="margin-bottom:13px">
+<h2>Acesso seguro ao painel</h2>
+<p class="note" id="authStatus">Entre com seu e-mail e senha para habilitar a sincronização com a nuvem.</p>
+<div class="fields" id="loginFields">
+<label>E-mail<input id="authEmail" type="email" autocomplete="username" placeholder="Seu e-mail"></label>
+<label>Senha<input id="authPassword" type="password" autocomplete="current-password" placeholder="Sua senha"></label>
+</div>
+<div class="actions"><button id="loginBtn">Entrar</button><button class="secondary" id="logoutBtn" style="display:none">Sair</button></div>
+</section>
 <section class="grid">
 <div class="metric"><span>Volume SOC atual</span><strong id="mPackages">—</strong><small>Pacotes no último snapshot</small></div>
 <div class="metric"><span>Total de TOs</span><strong id="mTos">—</strong><small>Ordens de transferência</small></div>
@@ -29,7 +39,11 @@
 <div class="tablewrap"><table><thead><tr><th>Data e hora</th><th>Origem SOC</th><th>Pacotes</th><th>TOs</th><th>Sacas</th><th>Paletes</th><th>Fonte</th></tr></thead><tbody id="history"><tr><td colspan="7" class="empty">Nenhuma captura registrada.</td></tr></tbody></table></div></section>
 <p class="footer">Protótipo inicial · Armazenamento local neste navegador. Banco compartilhado e modelo preditivo serão etapas posteriores.</p>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL="https://hbnjhcypsgelobgmumtk.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY="sb_publishable_nuZOD2LlQHtztJlmv6p7Yg_GwdNEUOC";
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 const KEY='previsao_xpt_crateus_v1',REALKEY='previsao_xpt_crateus_real_v1';
 let records=JSON.parse(localStorage.getItem(KEY)||'[]'),actuals=JSON.parse(localStorage.getItem(REALKEY)||'[]');
 const $=id=>document.getElementById(id),fmt=n=>Number(n||0).toLocaleString('pt-BR');
@@ -46,5 +60,35 @@ $('manualBtn').onclick=()=>{try{const ids=['packages','tos','saca','pallet'];con
 $('actualBtn').onclick=()=>{let n=Number($('actual').value);if($('actual').value===''||!Number.isFinite(n)||n<0){alert('Informe o volume real recebido.');return}actuals.unshift({packages:n,date:$('actualDate').value||new Date().toISOString().slice(0,10)});localStorage.setItem(REALKEY,JSON.stringify(actuals));render();$('actual').value=''};
 $('exportBtn').onclick=()=>{let rows=[['data_hora','origem','pacotes','tos','sacas','paletes','fonte'],...records.map(r=>[r.at,r.origin,r.packages,r.tos,r.saca,r.pallet,r.source])],csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='historico_volume_soc_crateus.csv';a.click();URL.revokeObjectURL(a.href)};
 $('resetBtn').onclick=()=>{if(confirm('Apagar todas as capturas locais deste navegador?')){records=[];save();message('Histórico local apagado.')}};
+
+let currentSession=null;
+async function refreshAuth(){
+  const {data:{session},error}=await supabaseClient.auth.getSession();
+  if(error){$('authStatus').textContent='Não foi possível verificar a sessão: '+error.message;return}
+  currentSession=session;
+  $('loginFields').style.display=session?'none':'grid';
+  $('loginBtn').style.display=session?'none':'inline-block';
+  $('logoutBtn').style.display=session?'inline-block':'none';
+  $('authStatus').textContent=session?'Conectado como '+session.user.email+'. Acesso à nuvem autenticado.':'Entre com seu e-mail e senha para habilitar a sincronização com a nuvem.';
+}
+$('loginBtn').onclick=async()=>{
+  const email=$('authEmail').value.trim(),password=$('authPassword').value;
+  if(!email||!password){$('authStatus').textContent='Informe seu e-mail e sua senha.';return}
+  $('loginBtn').disabled=true;
+  const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});
+  $('loginBtn').disabled=false;
+  if(error){$('authStatus').textContent='Falha no login: '+error.message;return}
+  currentSession=data.session;
+  $('authPassword').value='';
+  await refreshAuth();
+};
+$('logoutBtn').onclick=async()=>{
+  const {error}=await supabaseClient.auth.signOut();
+  $('authStatus').textContent=error?'Erro ao sair: '+error.message:'Você saiu da conta.';
+  await refreshAuth();
+};
+supabaseClient.auth.onAuthStateChange((_event,session)=>{currentSession=session;refreshAuth()});
+
+refreshAuth();
 render();
 </script></body></html>
