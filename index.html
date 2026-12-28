@@ -52,8 +52,9 @@ const KEY='previsao_xpt_crateus_v1',REALKEY='previsao_xpt_crateus_real_v1';
 let records=JSON.parse(localStorage.getItem(KEY)||'[]'),actuals=JSON.parse(localStorage.getItem(REALKEY)||'[]');
 const $=id=>document.getElementById(id),fmt=n=>Number(n||0).toLocaleString('pt-BR');
 function save(){localStorage.setItem(KEY,JSON.stringify(records));render()}
+function setCloudStatus(t){$('authStatus').textContent=t}
 function message(t){$('message').textContent=t}
-function add(d,source){let n=Number(d.packages);if(!Number.isFinite(n)||n<0)throw Error('Quantidade de pacotes inválida.');records.unshift({at:new Date().toISOString(),origin:d.origin||'Origem não informada',packages:n,tos:Number(d.tos||0),saca:Number(d.saca||0),pallet:Number(d.pallet||0),source});save()}
+function add(d,source){let n=Number(d.packages);if(!Number.isFinite(n)||n<0)throw Error('Quantidade de pacotes inválida.');records.unshift({at:new Date().toISOString(),origin:d.origin||'Origem não informada',packages:n,tos:Number(d.tos||0),saca:Number(d.saca||0),pallet:Number(d.pallet||0),source});save();if(currentSession)syncOneSnapshot(records[0]);}
 function extract(o){let bases=(o.socs||[]).flatMap(s=>(s.bases||[]).map(b=>({...b,origin:s.soc||b.soc})));let b=bases.find(x=>(x.stationName||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes('crateus'))||bases[0];if(!b)throw Error('Não encontrei uma base em "socs". Confirme se é o JSON do Volume SOC.');return{origin:b.origin||b.soc,packages:b.packages,tos:b.totalTos,saca:b.saca,pallet:b.palletScuttle}}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function render(){let l=records[0];$('mPackages').textContent=l?fmt(l.packages):'—';$('mTos').textContent=l?fmt(l.tos):'—';$('mCaptures').textContent=fmt(records.length);$('mUpdated').textContent=l?new Date(l.at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';$('mOrigin').textContent=l?l.origin:'Aguardando dados';$('history').innerHTML=records.length?records.map(r=>'<tr><td>'+new Date(r.at).toLocaleString('pt-BR')+'</td><td>'+esc(r.origin)+'</td><td>'+fmt(r.packages)+'</td><td>'+fmt(r.tos)+'</td><td>'+fmt(r.saca)+'</td><td>'+fmt(r.pallet)+'</td><td>'+r.source+'</td></tr>').join(''):'<tr><td colspan="7" class="empty">Nenhuma captura registrada.</td></tr>';draw();$('actualSummary').textContent=actuals[0]?'Último registro: '+fmt(actuals[0].packages)+' pacotes em '+actuals[0].date+'.':'Ainda não há volume real registrado.'}
@@ -61,11 +62,52 @@ function draw(){let c=$('chart'),x=c.getContext('2d'),w=c.width,h=c.height;x.cle
 $('parseBtn').onclick=()=>{try{let o=JSON.parse($('jsonInput').value);if(o.status&&o.status!=='success')throw Error('O relatório não retornou sucesso.');let d=extract(o);$('packages').value=d.packages??'';$('tos').value=d.tos??'';$('saca').value=d.saca??'';$('pallet').value=d.pallet??'';add(d,'JSON');message('Captura salva: '+fmt(d.packages)+' pacotes para '+d.origin+'.')}catch(e){message('Não foi possível capturar: '+e.message)}};
 $('clearJson').onclick=()=>{$('jsonInput').value='';message('Campo JSON limpo.')};
 $('manualBtn').onclick=()=>{try{const ids=['packages','tos','saca','pallet'];const names=['Pacotes','Total de TOs','Sacas','Paletes / Scuttle'];for(let i=0;i<ids.length;i++){if($(ids[i]).value.trim()===''){message('Preencha o campo '+names[i]+'. Os números em cinza são apenas exemplos.');$(ids[i]).focus();return}}add({origin:'SoC_CE_Itaitinga → XPT_CE_Crateús',packages:$('packages').value,tos:$('tos').value,saca:$('saca').value,pallet:$('pallet').value},'Manual');message('Captura manual salva com horário automático.')}catch(e){message(e.message)}};
-$('actualBtn').onclick=()=>{let n=Number($('actual').value);if($('actual').value===''||!Number.isFinite(n)||n<0){alert('Informe o volume real recebido.');return}actuals.unshift({packages:n,date:$('actualDate').value||new Date().toISOString().slice(0,10)});localStorage.setItem(REALKEY,JSON.stringify(actuals));render();$('actual').value=''};
+$('actualBtn').onclick=()=>{let n=Number($('actual').value);if($('actual').value===''||!Number.isFinite(n)||n<0){alert('Informe o volume real recebido.');return}actuals.unshift({packages:n,date:$('actualDate').value||new Date().toISOString().slice(0,10)});localStorage.setItem(REALKEY,JSON.stringify(actuals));render();$('actual').value='';if(currentSession)syncOneActual(actuals[0]);};
 $('exportBtn').onclick=()=>{let rows=[['data_hora','origem','pacotes','tos','sacas','paletes','fonte'],...records.map(r=>[r.at,r.origin,r.packages,r.tos,r.saca,r.pallet,r.source])],csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='historico_volume_soc_crateus.csv';a.click();URL.revokeObjectURL(a.href)};
 $('resetBtn').onclick=()=>{if(confirm('Apagar todas as capturas locais deste navegador?')){records=[];save();message('Histórico local apagado.')}};
 
 let currentSession=null;
+
+const MIGRATED_KEY='previsao_xpt_crateus_cloud_migrated_v1';
+function snapshotRow(r){return{captured_at:r.at,source_updated_at:null,source_file:null,origin_soc:r.origin,destination_xpt:'XPT_CE_Crateús',station_id:'7734',packages:Number(r.packages),total_tos:Number(r.tos||0),sacks:Number(r.saca||0),pallets:Number(r.pallet||0)}}
+async function syncOneSnapshot(r){
+ if(!currentSession||r.cloud_id)return;
+ const {data,error}=await supabaseClient.from('volume_snapshots').insert(snapshotRow(r)).select('id').single();
+ if(error){setCloudStatus('Login ativo, mas não foi possível salvar captura na nuvem: '+error.message);return}
+ r.cloud_id=data.id;save();setCloudStatus('Conectado. Captura salva na nuvem.');
+}
+async function syncOneActual(a){
+ if(!currentSession||a.cloud_id)return;
+ const {data,error}=await supabaseClient.from('actual_receipts').insert({receipt_date:a.date,packages_received:Number(a.packages),notes:'Registrado pelo painel'}).select('id').single();
+ if(error){setCloudStatus('Login ativo, mas não foi possível salvar o volume real: '+error.message);return}
+ a.cloud_id=data.id;localStorage.setItem(REALKEY,JSON.stringify(actuals));setCloudStatus('Conectado. Volume real salvo na nuvem.');
+}
+async function syncCloud(){
+ if(!currentSession)return;
+ setCloudStatus('Conectado. Sincronizando histórico com a nuvem…');
+ try{
+  const [{data:remoteSnapshots,error:e1},{data:remoteActuals,error:e2}]=await Promise.all([
+   supabaseClient.from('volume_snapshots').select('*').order('captured_at',{ascending:false}).limit(1000),
+   supabaseClient.from('actual_receipts').select('*').order('recorded_at',{ascending:false}).limit(1000)
+  ]);
+  if(e1)throw e1;if(e2)throw e2;
+  const snapIds=new Set((remoteSnapshots||[]).map(x=>String(x.id)));
+  records.forEach(r=>{if(r.cloud_id&&snapIds.has(String(r.cloud_id)))return});
+  if(!localStorage.getItem(MIGRATED_KEY)){
+   for(const r of records){if(!r.cloud_id){const {data,error}=await supabaseClient.from('volume_snapshots').insert(snapshotRow(r)).select('id').single();if(error)throw error;r.cloud_id=data.id;}}
+   for(const a of actuals){if(!a.cloud_id){const {data,error}=await supabaseClient.from('actual_receipts').insert({receipt_date:a.date,packages_received:Number(a.packages),notes:'Migrado do histórico local'}).select('id').single();if(error)throw error;a.cloud_id=data.id;}}
+   localStorage.setItem(MIGRATED_KEY,'1');
+  }
+  const localSnap=new Set(records.map(r=>String(r.cloud_id||'')));
+  for(const row of remoteSnapshots||[]){if(!localSnap.has(String(row.id)))records.push({at:row.captured_at,origin:row.origin_soc,packages:row.packages,tos:row.total_tos,saca:row.sacks,pallet:row.pallets,source:row.source_file?'JSON':'Nuvem',cloud_id:row.id});}
+  const localActual=new Set(actuals.map(a=>String(a.cloud_id||'')));
+  for(const row of remoteActuals||[]){if(!localActual.has(String(row.id)))actuals.push({packages:row.packages_received,date:row.receipt_date,cloud_id:row.id});}
+  records.sort((a,b)=>new Date(b.at)-new Date(a.at));actuals.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  save();localStorage.setItem(REALKEY,JSON.stringify(actuals));
+  setCloudStatus('Conectado como '+currentSession.user.email+'. Histórico sincronizado com a nuvem.');
+ }catch(e){setCloudStatus('Login ativo, mas houve erro na sincronização: '+e.message);}
+}
+
 async function refreshAuth(){
   const {data:{session},error}=await supabaseClient.auth.getSession();
   if(error){$('authStatus').textContent='Não foi possível verificar a sessão: '+error.message;return}
@@ -74,7 +116,8 @@ async function refreshAuth(){
   $('resetBtn').style.display=session?'none':'inline-block';
   $('loginBtn').style.display=session?'none':'inline-block';
   $('logoutBtn').style.display=session?'inline-block':'none';
-  $('authStatus').textContent=session?'Conectado como '+session.user.email+'. Acesso à nuvem autenticado.':'Entre com seu e-mail e senha para habilitar a sincronização com a nuvem.';
+  $('authStatus').textContent=session?'Conectado como '+session.user.email+'. Iniciando sincronização…':'Entre com seu e-mail e senha para habilitar a sincronização com a nuvem.';
+  if(session)await syncCloud();
 }
 $('loginBtn').onclick=async()=>{
   const email=$('authEmail').value.trim(),password=$('authPassword').value;
