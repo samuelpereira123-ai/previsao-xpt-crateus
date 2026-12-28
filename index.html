@@ -17,7 +17,11 @@
 <label>E-mail<input id="authEmail" type="email" autocomplete="username" placeholder="Seu e-mail"></label>
 <label>Senha<input id="authPassword" type="password" autocomplete="current-password" placeholder="Sua senha"></label>
 </div>
-<div class="actions"><button id="loginBtn">Entrar</button><button class="secondary" id="logoutBtn" style="display:none">Sair</button></div>
+<div class="actions"><button id="loginBtn">Entrar</button><button class="secondary" id="resetBtn">Esqueci minha senha</button><button class="secondary" id="logoutBtn" style="display:none">Sair</button></div>
+<div id="recoveryFields" style="display:none;margin-top:12px">
+<label>Nova senha<input id="newPassword" type="password" autocomplete="new-password" placeholder="Digite a nova senha"></label>
+<div class="actions"><button id="saveNewPasswordBtn">Salvar nova senha</button></div>
+</div>
 </section>
 <section class="grid">
 <div class="metric"><span>Volume SOC atual</span><strong id="mPackages">—</strong><small>Pacotes no último snapshot</small></div>
@@ -67,6 +71,7 @@ async function refreshAuth(){
   if(error){$('authStatus').textContent='Não foi possível verificar a sessão: '+error.message;return}
   currentSession=session;
   $('loginFields').style.display=session?'none':'grid';
+  $('resetBtn').style.display=session?'none':'inline-block';
   $('loginBtn').style.display=session?'none':'inline-block';
   $('logoutBtn').style.display=session?'inline-block':'none';
   $('authStatus').textContent=session?'Conectado como '+session.user.email+'. Acesso à nuvem autenticado.':'Entre com seu e-mail e senha para habilitar a sincronização com a nuvem.';
@@ -87,8 +92,39 @@ $('logoutBtn').onclick=async()=>{
   $('authStatus').textContent=error?'Erro ao sair: '+error.message:'Você saiu da conta.';
   await refreshAuth();
 };
-supabaseClient.auth.onAuthStateChange((_event,session)=>{currentSession=session;refreshAuth()});
+supabaseClient.auth.onAuthStateChange((event,session)=>{
+  currentSession=session;
+  if(event==='PASSWORD_RECOVERY'){
+    $('recoveryFields').style.display='block';
+    $('loginFields').style.display='none';
+    $('loginBtn').style.display='none';
+    $('resetBtn').style.display='none';
+    $('authStatus').textContent='Link validado. Digite sua nova senha abaixo.';
+  } else { refreshAuth(); }
+});
 
 refreshAuth();
+
+$('resetBtn').onclick=async()=>{
+  const email=$('authEmail').value.trim();
+  if(!email){$('authStatus').textContent='Digite seu e-mail para receber o link de recuperação.';return}
+  $('resetBtn').disabled=true;
+  const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+window.location.pathname});
+  $('resetBtn').disabled=false;
+  $('authStatus').textContent=error?'Erro ao solicitar recuperação: '+error.message:'Enviamos um link de recuperação para '+email+'. Abra o e-mail neste mesmo navegador.';
+};
+$('saveNewPasswordBtn').onclick=async()=>{
+  const password=$('newPassword').value;
+  if(!password||password.length<8){$('authStatus').textContent='A nova senha deve ter pelo menos 8 caracteres.';return}
+  $('saveNewPasswordBtn').disabled=true;
+  const {error}=await supabaseClient.auth.updateUser({password});
+  $('saveNewPasswordBtn').disabled=false;
+  if(error){$('authStatus').textContent='Não foi possível atualizar a senha: '+error.message;return}
+  $('newPassword').value='';
+  $('recoveryFields').style.display='none';
+  $('authStatus').textContent='Senha atualizada com sucesso. Você já está conectado.';
+  await refreshAuth();
+};
+
 render();
 </script></body></html>
